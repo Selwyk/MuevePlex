@@ -60,7 +60,7 @@ Etiquetas: `latest` (último `main`), `sha-xxxxxxx` (cada commit) y `1.2.3` / `1
 3. En el editor de `.env` de Dockge pega [`deploy/dockge/.env.example`](deploy/dockge/.env.example) y rellénalo (`PLEX_TOKEN`, `AUTH_PASSWORD`, `PUID_GID`…).
 4. **Deploy**. Para actualizar, pulsa **Update** en Dockge (hace `pull` de la imagen nueva y recrea el contenedor).
 
-La base de datos se guarda en `./config` dentro de la carpeta del stack de Dockge.
+La base de datos se guarda en el volumen `plexmover-config` (se usa un volumen y no una carpeta para evitar problemas de permisos con `user:`).
 
 ## Variables
 

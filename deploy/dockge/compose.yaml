@@ -11,9 +11,12 @@ services:
       - "${PLEXMOVER_PORT:-8585}:8080"
     env_file: .env
     volumes:
-      - ./config:/config   # cola de trabajos y caché de notas (persistente)
+      - plexmover-config:/config   # cola de trabajos y caché de notas (persistente)
       # Monta las carpetas de medios en las MISMAS rutas que tu contenedor de Plex:
       - /mnt/nas/series:/data/nas/series
       - /mnt/nas/peliculas:/data/nas/peliculas
       - /mnt/disco/series:/data/disco/series
       - /mnt/disco/peliculas:/data/disco/peliculas
+
+volumes:
+  plexmover-config:
