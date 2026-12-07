@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plex Mover</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23181b22'/%3E%3Cpath d='M9 10h8l6 6-6 6H9l6-6z' fill='%23f2b544'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--surface-3)"/><path d="M9 10h8l6 6-6 6H9l6-6z" fill="var(--accent)"/></svg>
+    <span>Plex Mover</span>
+  </div>
+
+  <div class="route">
+    <label class="lib-pick">
+      <span class="lib-tag">Origen</span>
+      <select id="src"></select>
+    </label>
+    <div class="route-arrow" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 12h14m-5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <label class="lib-pick">
+      <span class="lib-tag to">Destino</span>
+      <select id="dst"></select>
+    </label>
+    <select id="dstLoc" class="loc-pick" hidden title="Carpeta de destino"></select>
+  </div>
+
+  <div class="top-actions">
+    <span id="conn" class="conn" title="Estado de la conexión con Plex"><i></i><span>Conectando…</span></span>
+    <button id="queueBtn" class="btn ghost">
+      <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+      Movimientos <span class="badge" id="queueBadge" hidden></span>
+    </button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="panel source">
+    <div class="panel-head">
+      <div class="title-row">
+        <h2 id="srcTitle">Origen</h2>
+        <span id="srcCount" class="muted"></span>
+        <button id="reload" class="icon-btn" title="Recargar desde Plex">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="q" type="search" placeholder="Buscar título…" autocomplete="off">
+        </div>
+        <div class="seg" id="stateSeg" role="group" aria-label="Filtrar por visto">
+          <button data-v="all" class="on">Todo</button>
+          <button data-v="watched">Vistas</button>
+          <button data-v="partial">A medias</button>
+          <button data-v="unwatched">Sin ver</button>
+        </div>
+        <select id="sort" title="Ordenar">
+          <option value="title">Título</option>
+          <option value="added">Añadido recientemente</option>
+          <option value="year">Año</option>
+          <option value="imdb">Nota IMDb</option>
+          <option value="rt">Rotten Tomatoes</option>
+          <option value="tmdb">Nota TMDb</option>
+          <option value="size">Tamaño</option>
+        </select>
+      </div>
+    </div>
+    <div class="list" id="list">
+      <div class="empty">Elige una biblioteca de origen.</div>
+    </div>
+  </section>
+
+  <aside class="panel side">
+    <nav class="tabs" role="tablist">
+      <button data-tab="sel" class="on">Selección <span class="count" id="selCount">0</span></button>
+      <button data-tab="dplex">Destino en Plex</button>
+      <button data-tab="ddisk">Destino en disco</button>
+    </nav>
+
+    <div class="tab" id="tab-sel">
+      <div id="selList" class="sel-list"></div>
+      <div class="sel-foot">
+        <div class="sel-total"><span class="muted">Total</span><strong id="selTotal">0 B</strong></div>
+        <p class="hint">Antes de mover nada se comprueban <b>todos</b> los ficheros contra el destino. Si algo ya existe, te preguntará.</p>
+        <div class="sel-actions">
+          <button id="clearSel" class="btn ghost">Vaciar</button>
+          <button id="planBtn" class="btn primary" disabled>Comprobar y mover</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab" id="tab-dplex" hidden>
+      <div class="search slim">
+        <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input id="dq" type="search" placeholder="Buscar en destino…" autocomplete="off">
+      </div>
+      <div id="dplexList" class="dlist"></div>
+    </div>
+
+    <div class="tab" id="tab-ddisk" hidden>
+      <div id="crumbs" class="crumbs"></div>
+      <div id="diskList" class="dlist"></div>
+    </div>
+  </aside>
+</main>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head">
+      <div>
+        <h3 id="modalTitle">Revisión del movimiento</h3>
+        <div id="modalRoute" class="muted small"></div>
+      </div>
+      <button class="icon-btn" data-close title="Cerrar">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div id="modalBody" class="modal-body"></div>
+    <div id="modalFoot" class="modal-foot"></div>
+  </div>
+</div>
+
+<div id="drawer" class="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h3>Movimientos</h3>
+    <span class="muted small">Se ejecutan en el servidor: puedes cerrar esta página o apagar el PC.</span>
+    <button class="icon-btn" id="drawerClose" title="Cerrar">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div id="jobs" class="jobs"></div>
+</div>
+<div id="scrim" class="scrim" hidden></div>
+<div id="toasts" class="toasts"></div>
+
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

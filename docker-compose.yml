@@ -1,0 +1,22 @@
+services:
+  plex-mover:
+    build: .
+    container_name: plex-mover
+    restart: unless-stopped
+    # Mismo usuario y grupo con los que Plex lee/escribe los ficheros (en Synology suele ser 1026:100;
+    # comprueba con `ls -ln` en las carpetas de medios). Evita problemas de permisos en el NAS.
+    user: "1000:1000"
+    ports:
+      - "8585:8080"
+    env_file: .env
+    volumes:
+      - plexmover-config:/config   # base de datos con la cola y la caché de notas
+      # IMPORTANTE: monta las carpetas de medios en las MISMAS rutas que usa tu contenedor de Plex.
+      # Así las rutas coinciden y no necesitas PATH_MAP. Ejemplos (ajústalos a tu docker de Plex):
+      - /mnt/nas/series:/data/nas/series
+      - /mnt/nas/peliculas:/data/nas/peliculas
+      - /mnt/disco/series:/data/disco/series
+      - /mnt/disco/peliculas:/data/disco/peliculas
+
+volumes:
+  plexmover-config:
