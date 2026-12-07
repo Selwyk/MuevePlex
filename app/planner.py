@@ -7,7 +7,8 @@ import uuid
 
 from . import db
 from .config import settings
-from .plex import plex, _parts
+from . import plex as plexmod
+from .plex import _parts
 
 # Ficheros y carpetas que nunca se mueven: miniaturas de Synology, basura de macOS/Windows y copias a medias
 JUNK_DIRS = {"@eaDir", "#recycle", "#snapshot", ".AppleDouble"}
@@ -97,25 +98,24 @@ def _files_for_unit(media_files: list[str], src_root: str) -> list[str]:
     return sorted(out)
 
 
-def _media_files(kind: str, key: str) -> tuple[str, list[str]]:
+def _media_files(srv, kind: str, key: str) -> tuple[str, list[str]]:
     if kind == "movie":
-        md = plex.metadata(key)
+        md = srv.metadata(key)
         if not md:
             raise PlanError(f"El elemento {key} ya no existe en Plex")
         label = f"{md.get('title')} ({md.get('year')})" if md.get("year") else md.get("title")
         return label, [p["file"] for p in _parts(md) if p.get("file")]
-    md = plex.metadata(key)
+    md = srv.metadata(key)
     if not md:
         raise PlanError(f"La temporada {key} ya no existe en Plex")
     label = f"{md.get('parentTitle')} · {md.get('title')}"
-    files = [p["file"] for e in plex.children(key) for p in _parts(e) if p.get("file")]
+    files = [p["file"] for e in srv.children(key) for p in _parts(e) if p.get("file")]
     return label, files
 
 
 def _dest_index(dst_section: dict) -> dict:
-    from .plex import catalog
     idx = {"guid": {}, "season": {}}
-    for it in catalog(dst_section["key"])["items"]:
+    for it in plexmod.catalog(dst_section["key"])["items"]:
         if it["kind"] == "movie":
             if it.get("guid"):
                 idx["guid"][it["guid"]] = it
@@ -128,25 +128,27 @@ def _dest_index(dst_section: dict) -> dict:
 
 
 def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[dict]) -> str:
-    src = plex.section(src_key)
-    dst = plex.section(dst_key)
+    src = plexmod.section(src_key)
+    dst = plexmod.section(dst_key)
     if not src or not dst:
         raise PlanError("Biblioteca de origen o destino no encontrada")
     if src["type"] != dst["type"]:
         raise PlanError("Origen y destino deben ser del mismo tipo (películas o series)")
     if not selection:
         raise PlanError("No hay nada seleccionado")
-    src_roots = [settings.to_local(p) for p in src["locations"]]
-    dst_locs = [settings.to_local(p) for p in dst["locations"]]
+    if src["key"] == dst["key"]:
+        raise PlanError("Origen y destino son la misma biblioteca")
+    src_srv, dst_srv = plexmod.server(src["key"]), plexmod.server(dst["key"])
+    src_roots = [src_srv.to_local(p) for p in src["locations"]]
+    dst_locs = [dst_srv.to_local(p) for p in dst["locations"]]
     if not (0 <= dst_location < len(dst_locs)):
         raise PlanError("Ubicación de destino no válida")
     dst_root = dst_locs[dst_location]
     if not os.path.isdir(dst_root):
-        raise PlanError(f"La carpeta de destino {dst_root} no es accesible desde el contenedor (revisa los volúmenes y PATH_MAP)")
+        raise PlanError(f"La carpeta de destino {dst_root} no es accesible desde el contenedor (revisa los volúmenes y el PATH_MAP de ese servidor)")
 
-    from .plex import catalog
     src_index: dict[str, dict] = {}
-    for it in catalog(src["key"])["items"]:
+    for it in plexmod.catalog(src["key"])["items"]:
         src_index[it["key"]] = it
         for s in it.get("seasons", []):
             src_index[s["key"]] = {**s, "show": it["title"]}
@@ -160,17 +162,17 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
     for sel in selection:
         kind, key = sel["kind"], str(sel["key"])
         try:
-            label, plex_files = _media_files(kind, key)
+            label, plex_files = _media_files(src_srv, kind, key)
         except PlanError as e:
             errors.append(str(e))
             continue
-        local_media = [settings.to_local(f) for f in plex_files]
+        local_media = [src_srv.to_local(f) for f in plex_files]
         missing = [f for f in local_media if not os.path.isfile(f)]
         if not local_media:
             errors.append(f"{label}: Plex no devuelve ficheros")
             continue
         if missing:
-            errors.append(f"{label}: no se encuentra en disco {missing[0]} (¿falta un volumen o PATH_MAP?)")
+            errors.append(f"{label}: no se encuentra en disco {missing[0]} (¿falta un volumen o el PATH_MAP de ese servidor?)")
             continue
         root = _root_for(local_media[0], src_roots)
         if not root:
@@ -273,7 +275,7 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
     c.execute(
         "INSERT INTO jobs(id, created_at, status, src_section, src_title, dst_section, dst_title, dst_root, "
         "items_json, errors_json, stats_json, total_bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        (job_id, time.time(), status, src["key"], src["title"], dst["key"], dst["title"], dst_root,
+        (job_id, time.time(), status, src["key"], src["label"], dst["key"], dst["label"], dst_root,
          json.dumps(items_summary), json.dumps(errors), json.dumps(stats), total))
     conflict_ids = []
     for cf in conflicts:
