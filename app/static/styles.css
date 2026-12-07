@@ -74,6 +74,7 @@ select option { background: var(--surface-2); }
 .conn.ok i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .conn.bad i { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
 .conn.bad { color: var(--bad); }
+.conn.warn i { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 
 /* ---------- buttons ---------- */
 .btn {

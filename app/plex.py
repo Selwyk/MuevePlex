@@ -4,7 +4,7 @@ import time
 
 import httpx
 
-from .config import settings
+from .config import Server, settings
 
 HEADERS = {
     "Accept": "application/json",
@@ -14,13 +14,32 @@ HEADERS = {
 
 
 class Plex:
-    def __init__(self) -> None:
+    def __init__(self, conf: Server) -> None:
+        self.id = conf.id
+        self.conf = conf
+        self._name = conf.name
         self.client = httpx.Client(
-            base_url=settings.plex_url,
-            headers={**HEADERS, "X-Plex-Token": settings.plex_token},
+            base_url=conf.url,
+            headers={**HEADERS, "X-Plex-Token": conf.token},
             timeout=httpx.Timeout(120, connect=10),
             verify=settings.plex_verify_tls,
         )
+
+    @property
+    def name(self) -> str:
+        """PLEX_NAME si se puso; si no, el nombre que da el propio servidor."""
+        if not self._name:
+            try:
+                self._name = self.identity().get("friendlyName") or ""
+            except Exception:  # noqa: BLE001
+                return f"Plex {self.id}"
+        return self._name or f"Plex {self.id}"
+
+    def to_local(self, plex_path: str) -> str:
+        return self.conf.to_local(plex_path)
+
+    def to_plex(self, local_path: str) -> str:
+        return self.conf.to_plex(local_path)
 
     def _get(self, path: str, **params) -> dict:
         r = self.client.get(path, params=params)
@@ -71,7 +90,91 @@ class Plex:
         return r.content, r.headers.get("content-type", "image/jpeg")
 
 
-plex = Plex()
+servers: dict[str, Plex] = {c.id: Plex(c) for c in settings.servers}
+DEFAULT_SERVER = "1"
+FOLDER_PREFIX = "dir"
+
+
+# ---------------------------------------------------------------- bibliotecas de varios servidores
+# Una biblioteca se identifica como "servidor:clave" (p. ej. "2:5"). Una clave sin servidor ("5")
+# es del servidor 1: así siguen valiendo los trabajos guardados antes de admitir varios servidores.
+
+def split(section_id: str) -> tuple[Plex, str]:
+    sid, sep, raw = str(section_id).partition(":")
+    if not sep:
+        sid, raw = DEFAULT_SERVER, sid
+    srv = servers.get(sid)
+    if srv is None:
+        raise KeyError(section_id)
+    return srv, raw
+
+
+def server(section_id: str) -> "Plex | LocalFolder":
+    """Servidor al que pertenece una biblioteca. Para una carpeta de DEST_FOLDERS, traduce rutas sin cambios."""
+    if is_folder(section_id):
+        return LocalFolder()
+    return split(section_id)[0]
+
+
+def section_id(srv: Plex, raw_key: str) -> str:
+    return f"{srv.id}:{raw_key}"
+
+
+def _decorate(srv: Plex, s: dict) -> dict:
+    multi = len(servers) > 1
+    return {**s, "key": section_id(srv, s["key"]), "raw_key": s["key"], "server_id": srv.id,
+            "server": srv.name, "label": f"{srv.name} · {s['title']}" if multi else s["title"]}
+
+
+class LocalFolder:
+    """Destino que no es una biblioteca de Plex: las rutas ya son las del contenedor."""
+    id = FOLDER_PREFIX
+
+    @staticmethod
+    def to_local(path: str) -> str:
+        return path
+
+    @staticmethod
+    def to_plex(path: str) -> str:
+        return path
+
+
+def is_folder(section_id_: str) -> bool:
+    return str(section_id_).startswith(FOLDER_PREFIX + ":")
+
+
+def folders() -> list[dict]:
+    """Carpetas de destino de DEST_FOLDERS, con la misma forma que una biblioteca."""
+    return [{"key": f"{FOLDER_PREFIX}:{i}", "raw_key": str(i), "title": name, "label": f"Carpeta · {name}",
+             "type": "folder", "locations": [path], "server_id": None, "server": None, "folder": True}
+            for i, (name, path) in enumerate(settings.dest_folders, 1)]
+
+
+def section(section_id_: str) -> dict | None:
+    if is_folder(section_id_):
+        return next((f for f in folders() if f["key"] == str(section_id_)), None)
+    try:
+        srv, raw = split(section_id_)
+    except KeyError:
+        return None
+    s = srv.section(raw)
+    return _decorate(srv, s) if s else None
+
+
+def sections() -> tuple[list[dict], list[str]]:
+    """Bibliotecas de todos los servidores. Si uno no responde, se devuelven las de los demás y su error."""
+    out, errors = [], []
+    for srv in servers.values():
+        try:
+            out.extend(_decorate(srv, s) for s in srv.sections())
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{srv.name}: {e}")
+    return out, errors
+
+
+def norm(section_id_: str) -> str:
+    srv, raw = split(section_id_)
+    return section_id(srv, raw)
 
 
 # ---------------------------------------------------------------- catálogo
@@ -133,16 +236,19 @@ def _lock_for(section_key: str) -> threading.Lock:
         return _locks.setdefault(section_key, threading.Lock())
 
 
-def invalidate(section: str | None = None) -> None:
-    if section is None:
+def invalidate(section_id_: str | None = None) -> None:
+    if section_id_ is None:
         _cache.clear()
     else:
-        _cache.pop(str(section), None)
+        try:
+            _cache.pop(norm(section_id_), None)
+        except KeyError:
+            pass
 
 
 def catalog(section_key: str, force: bool = False) -> dict:
     """Catálogo de una biblioteca con caché. Si varias peticiones lo piden a la vez, solo una lo construye."""
-    section_key = str(section_key)
+    section_key = norm(section_key)
     started = time.time()
     with _lock_for(section_key):
         hit = _cache.get(section_key)
@@ -153,13 +259,14 @@ def catalog(section_key: str, force: bool = False) -> dict:
 
 
 def _build_catalog(section_key: str) -> dict:
-    sec = plex.section(section_key)
+    sec = section(section_key)
     if not sec:
         raise KeyError(section_key)
+    srv, raw = split(section_key)
 
     if sec["type"] == "movie":
         items = []
-        for m in plex.all(section_key, 1):
+        for m in srv.all(raw, 1):
             parts = _parts(m)
             vc, off = m.get("viewCount", 0), m.get("viewOffset", 0)
             items.append({
@@ -172,15 +279,15 @@ def _build_catalog(section_key: str) -> dict:
                 "addedAt": m.get("addedAt"),
             })
     else:
-        shows = {str(s["ratingKey"]): s for s in plex.all(section_key, 2)}
+        shows = {str(s["ratingKey"]): s for s in srv.all(raw, 2)}
         sizes: dict[str, list[int]] = {}
-        for e in plex.all(section_key, 4):
+        for e in srv.all(raw, 4):
             parts = _parts(e)
             acc = sizes.setdefault(str(e.get("parentRatingKey")), [0, 0])
             acc[0] += sum(p.get("size", 0) for p in parts)
             acc[1] += len(parts)
         groups: dict[str, dict] = {}
-        for s in plex.all(section_key, 3):
+        for s in srv.all(raw, 3):
             show_key = str(s.get("parentRatingKey"))
             show = shows.get(show_key, {})
             g = groups.get(show_key)

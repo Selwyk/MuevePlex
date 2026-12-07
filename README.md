@@ -62,6 +62,13 @@ Etiquetas: `latest` (último `main`), `sha-xxxxxxx` (cada commit) y `1.2.3` / `1
 
 La base de datos se guarda en el volumen `plexmover-config` (se usa un volumen y no una carpeta para evitar problemas de permisos con `user:`).
 
+## Varios servidores Plex y carpetas de destino
+
+El **origen** siempre es una biblioteca de Plex: de ahí salen el estado de visto, las notas, las carátulas y la lista exacta de ficheros. El **destino** puede ser otra biblioteca de Plex o una carpeta cualquiera.
+
+- **Otro servidor Plex.** Añade `PLEX_URL_2` y `PLEX_TOKEN_2` (y `PATH_MAP_2` si ese Plex ve los ficheros con otras rutas). Sus bibliotecas salen agrupadas por servidor en los desplegables. Monta en el contenedor las carpetas de medios de los dos Plex.
+- **Carpeta sin Plex.** Con `DEST_FOLDERS=Pelis NAS=/data/nas/peliculas,Series NAS=/data/nas/series` aparecen como destino aunque no tengas el token de ese Plex. Solo se avisa de ficheros con el mismo nombre (no de duplicados por contenido) y no se pide reescaneo: el Plex que tenga esa carpeta la verá en su próximo escaneo.
+
 ## Variables
 
 | Variable | Por defecto | Para qué |
@@ -70,6 +77,9 @@ La base de datos se guarda en el volumen `plexmover-config` (se usa un volumen y
 | `PLEX_TOKEN` | — | Token de Plex (obligatorio) |
 | `TMDB_API_KEY` / `OMDB_API_KEY` | — | Notas externas (opcionales; sin ellas solo se ven las que tenga Plex) |
 | `PATH_MAP` | — | `plex:contenedor,plex2:contenedor2` cuando las rutas no coinciden |
+| `PLEX_URL_2`, `PLEX_TOKEN_2`, `PATH_MAP_2`, `PLEX_NAME_2` | — | Otro servidor Plex (hasta `_9`). Sus bibliotecas aparecen como origen y destino |
+| `PLEX_NAME` | nombre del servidor | Nombre con el que se muestra el servidor 1 |
+| `DEST_FOLDERS` | — | Destinos que no son bibliotecas de Plex: `Nombre=/ruta,Otro=/ruta2` (rutas dentro del contenedor) |
 | `FREE_SPACE_MARGIN_GB` | `5` | Espacio que siempre debe quedar libre en destino |
 | `COPY_CHUNK_MB` | `8` | Tamaño de bloque al copiar entre discos |
 | `PUID` / `PGID` | — | Solo si el contenedor corre como root: dueño de lo que se crea |

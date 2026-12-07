@@ -16,7 +16,8 @@ from pydantic import BaseModel
 from . import db, ratings, worker
 from .config import settings
 from .planner import PlanError, build_plan, space_errors
-from .plex import catalog, find_item, plex
+from . import plex as plexmod
+from .plex import catalog, find_item
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -68,29 +69,41 @@ def health():
 
 @app.get("/api/status")
 def status():
-    out = {"tmdb": bool(settings.tmdb_key), "omdb": bool(settings.omdb_key), "plex": False}
-    try:
-        ident = plex.identity()
-        out.update(plex=True, server=ident.get("friendlyName"), version=ident.get("version"))
-    except Exception as e:  # noqa: BLE001
-        out["error"] = str(e)
-    return out
+    servers = []
+    for srv in plexmod.servers.values():
+        info = {"id": srv.id, "ok": False}
+        try:
+            ident = srv.identity()
+            info.update(ok=True, name=srv.name, version=ident.get("version"))
+        except Exception as e:  # noqa: BLE001
+            info.update(name=srv.name, error=str(e))
+        servers.append(info)
+    ok = [s for s in servers if s["ok"]]
+    return {"tmdb": bool(settings.tmdb_key), "omdb": bool(settings.omdb_key),
+            "plex": bool(ok), "all_ok": len(ok) == len(servers),
+            "server": ", ".join(s["name"] for s in ok), "version": ok[0]["version"] if len(ok) == 1 else None,
+            "servers": servers,
+            "error": "; ".join(f"{s['name']}: {s['error']}" for s in servers if not s["ok"]) or None}
 
 
 @app.get("/api/sections")
 def sections():
-    try:
-        secs = plex.sections()
-    except Exception as e:  # noqa: BLE001
-        raise _plex_error(e)
+    """Bibliotecas de todos los servidores Plex y, al final, las carpetas de destino de DEST_FOLDERS."""
+    secs, errors = plexmod.sections()
+    if not secs and errors:
+        raise HTTPException(502, "No se pudo hablar con Plex: " + "; ".join(errors))
+    secs += plexmod.folders()
     for s in secs:
-        s["local"] = [settings.to_local(p) for p in s["locations"]]
+        srv = plexmod.server(s["key"])
+        s["local"] = [srv.to_local(p) for p in s["locations"]]
         s["accessible"] = [os.path.isdir(p) for p in s["local"]]
     return secs
 
 
 @app.get("/api/sections/{key}/items")
 def items(key: str, refresh: bool = False):
+    if plexmod.is_folder(key):
+        raise HTTPException(404, "Es una carpeta sin Plex: no tiene catálogo")
     try:
         return catalog(key, force=refresh)
     except KeyError:
@@ -116,11 +129,13 @@ def get_ratings(req: RatingsReq):
 
 
 @app.get("/api/thumb")
-def thumb(u: str, w: int = 120, h: int = 180):
+def thumb(u: str, w: int = 120, h: int = 180, s: str = plexmod.DEFAULT_SERVER):
+    """s: biblioteca ("2:5") o servidor ("2") del que es la imagen."""
     if not u.startswith("/library/"):
         raise HTTPException(400)
     try:
-        data, ctype = plex.thumb(u, min(w, 600), min(h, 900))
+        srv = plexmod.server(s)
+        data, ctype = srv.thumb(u, min(w, 600), min(h, 900))
     except Exception:  # noqa: BLE001
         raise HTTPException(404)
     return Response(data, media_type=ctype, headers={"Cache-Control": "public, max-age=604800"})
@@ -130,10 +145,13 @@ def thumb(u: str, w: int = 120, h: int = 180):
 
 @app.get("/api/browse")
 def browse(section: str, loc: int = 0, path: str = ""):
-    sec = plex.section(section)
+    try:
+        sec = plexmod.section(section)
+    except Exception as e:  # noqa: BLE001
+        raise _plex_error(e)
     if not sec or not (0 <= loc < len(sec["locations"])):
         raise HTTPException(404, "Ubicación no encontrada")
-    root = os.path.realpath(settings.to_local(sec["locations"][loc]))
+    root = os.path.realpath(plexmod.server(section).to_local(sec["locations"][loc]))
     target = os.path.realpath(os.path.join(root, path.lstrip("/")))
     if target != root and not target.startswith(root + "/"):
         raise HTTPException(400, "Ruta fuera de la biblioteca")

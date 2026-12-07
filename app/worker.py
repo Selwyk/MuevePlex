@@ -10,7 +10,8 @@ import time
 from . import db
 from .config import settings
 from .planner import PART_SUFFIX, VIDEO_EXT, is_junk, same_file
-from .plex import plex, invalidate
+from . import plex as plexmod
+from .plex import invalidate
 
 log = logging.getLogger("plexmover.worker")
 # Subcarpetas que se pueden borrar al limpiar una carpeta de origen vacía (nunca #recycle u otras con datos)
@@ -346,8 +347,9 @@ class JobRunner:
     def _cleanup_dirs(self, dirs: set[str]) -> None:
         """Borra carpetas de origen que hayan quedado vacías (sin subir más allá de la raíz de la biblioteca)."""
         try:
-            sec = plex.section(self.job["src_section"])
-            roots = {settings.to_local(p).rstrip("/") for p in sec["locations"]} if sec else set()
+            sec = plexmod.section(self.job["src_section"])
+            srv = plexmod.server(self.job["src_section"])
+            roots = {srv.to_local(p).rstrip("/") for p in sec["locations"]} if sec else set()
         except Exception:  # noqa: BLE001
             roots = set()
         if not roots:
@@ -371,14 +373,18 @@ class JobRunner:
                 p = os.path.dirname(p)
 
     def _refresh(self, section: str, dirs: set[str]) -> None:
-        # Reescaneo parcial: una llamada por carpeta de primer nivel (serie o película)
+        # Reescaneo parcial: una llamada por carpeta de primer nivel (serie o película).
+        # Una carpeta de DEST_FOLDERS no es de Plex: su Plex la verá en el próximo escaneo.
+        if plexmod.is_folder(section):
+            return
         try:
-            sec = plex.section(section)
+            sec = plexmod.section(section)
+            srv, raw = plexmod.split(section)
         except Exception:  # noqa: BLE001
             return
         if not sec:
             return
-        roots = [settings.to_local(p).rstrip("/") for p in sec["locations"]]
+        roots = [srv.to_local(p).rstrip("/") for p in sec["locations"]]
         targets = set()
         for d in dirs:
             root = next((r for r in roots if d == r or d.startswith(r + "/")), None)
@@ -389,7 +395,7 @@ class JobRunner:
             targets.add(top if os.path.isdir(top) else root)
         for t in targets:
             try:
-                plex.refresh(section, settings.to_plex(t))
+                srv.refresh(raw, srv.to_plex(t))
             except Exception as e:  # noqa: BLE001
                 log.warning("No se pudo reescanear %s: %s", t, e)
 

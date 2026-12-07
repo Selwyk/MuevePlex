@@ -17,6 +17,8 @@ services:
       - /mnt/nas/peliculas:/data/nas/peliculas
       - /mnt/disco/series:/data/disco/series
       - /mnt/disco/peliculas:/data/disco/peliculas
+      # Si usas un segundo Plex o DEST_FOLDERS, monta también esas carpetas, p. ej.:
+      # - /mnt/nas2/peliculas:/data/nas2/peliculas
 
 volumes:
   plexmover-config:

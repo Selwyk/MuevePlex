@@ -82,9 +82,11 @@ async function init() {
 
   api("/api/status").then((st) => {
     const c = $("#conn");
-    c.className = `conn ${st.plex ? "ok" : "bad"}`;
+    c.className = `conn ${st.plex ? (st.all_ok ? "ok" : "warn") : "bad"}`;
     c.querySelector("span").textContent = st.plex ? `${st.server || "Plex"}` : "Plex no responde";
-    c.title = st.plex ? `Plex ${st.version || ""}\nTMDb: ${st.tmdb ? "sí" : "no"} · OMDb: ${st.omdb ? "sí" : "no"}` : st.error || "";
+    const lines = (st.servers || []).map((x) => x.ok ? `${x.name}: Plex ${x.version || ""}` : `${x.name}: no responde (${x.error})`);
+    c.title = `${lines.join("\n")}\nTMDb: ${st.tmdb ? "sí" : "no"} · OMDb: ${st.omdb ? "sí" : "no"}`;
+    if (st.plex && !st.all_ok) toast(`Un servidor Plex no responde: ${st.error}`, "bad");
     if (!st.tmdb && !st.omdb) toast("Sin claves de TMDb/OMDb: solo se mostrarán las notas que tenga Plex");
   }).catch(() => {});
 
@@ -102,20 +104,32 @@ async function init() {
 }
 
 function fillSelects(prefs) {
-  const opt = (s) => `<option value="${s.key}">${esc(s.title)} · ${s.type === "movie" ? "Películas" : "Series"}</option>`;
-  $("#src").innerHTML = `<option value="">Elige biblioteca…</option>` + S.sections.map(opt).join("");
-  S.src = sec(prefs.src) ? prefs.src : null;
+  $("#src").innerHTML = `<option value="">Elige biblioteca…</option>` + groupedOptions(S.sections.filter((s) => !s.folder));
+  S.src = sec(prefs.src) && !sec(prefs.src).folder ? prefs.src : null;
   $("#src").value = S.src || "";
   S.dst = sec(prefs.dst) ? prefs.dst : null;
   S.dstLoc = prefs.dstLoc || 0;
   fillDst();
 }
 
+// Opciones agrupadas por servidor Plex; las carpetas sin Plex (DEST_FOLDERS) van al final
+function groupedOptions(list, disabledKey = null) {
+  const kind = (s) => s.folder ? "Carpeta" : s.type === "movie" ? "Películas" : "Series";
+  const opt = (s) => `<option value="${s.key}" ${s.key === disabledKey ? "disabled" : ""}>${esc(s.folder ? s.title : s.label || s.title)} · ${kind(s)}</option>`;
+  const groups = new Map();
+  for (const s of list) {
+    const g = s.folder ? "Carpetas (sin Plex)" : s.server || "Plex";
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(s);
+  }
+  if (groups.size === 1 && !list.some((s) => s.folder)) return list.map(opt).join("");
+  return [...groups].map(([g, xs]) => `<optgroup label="${esc(g)}">${xs.map(opt).join("")}</optgroup>`).join("");
+}
+
 function fillDst() {
   const src = sec(S.src);
-  const cands = S.sections.filter((s) => !src || (s.type === src.type));
-  $("#dst").innerHTML = `<option value="">Elige biblioteca…</option>` +
-    cands.map((s) => `<option value="${s.key}" ${s.key === S.src ? "disabled" : ""}>${esc(s.title)} · ${s.type === "movie" ? "Películas" : "Series"}</option>`).join("");
+  const cands = S.sections.filter((s) => s.folder || !src || (s.type === src.type));
+  $("#dst").innerHTML = `<option value="">Elige destino…</option>` + groupedOptions(cands, S.src);
   if (!cands.some((s) => s.key === S.dst) || S.dst === S.src) S.dst = null;
   $("#dst").value = S.dst || "";
   const d = sec(S.dst);
@@ -261,7 +275,7 @@ function ratingsHtml(key) {
     pill("tmdb", "TMDb", r.tmdb, (v) => v.toFixed(1).replace(".", ","));
 }
 
-const thumbUrl = (u, w = 88, h = 132) => u ? `/api/thumb?u=${encodeURIComponent(u)}&w=${w}&h=${h}` : "";
+const thumbUrl = (u, w = 88, h = 132) => u ? `/api/thumb?u=${encodeURIComponent(u)}&w=${w}&h=${h}&s=${encodeURIComponent(S.src || "")}` : "";
 
 function renderList() {
   const list = $("#list");
@@ -425,19 +439,25 @@ function renderSel() {
 function updatePlanBtn() {
   const b = $("#planBtn");
   b.disabled = !S.sel.size || !S.src || !S.dst || S.src === S.dst;
-  b.title = !S.dst ? "Elige una biblioteca de destino" : "";
+  b.title = !S.dst ? "Elige un destino" : "";
 }
 
 // ------------------------------------------------------------------ destino
 function clearDest() {
   S.dstItems = [];
-  $("#dplexList").innerHTML = `<div class="empty">Elige una biblioteca de destino.</div>`;
-  $("#diskList").innerHTML = `<div class="empty">Elige una biblioteca de destino.</div>`;
+  $("#dplexList").innerHTML = `<div class="empty">Elige un destino.</div>`;
+  $("#diskList").innerHTML = `<div class="empty">Elige un destino.</div>`;
   $("#crumbs").innerHTML = "";
 }
 
 async function loadDest(force = false) {
   if (!S.dst) { clearDest(); return; }
+  if (sec(S.dst)?.folder) {
+    S.dstItems = [];
+    $("#dplexList").innerHTML = `<div class="empty">Este destino es una carpeta sin Plex: mira su contenido en «Destino en disco».<br>El Plex que la tenga como biblioteca verá lo que muevas en su próximo escaneo.</div>`;
+    if (S.tab === "ddisk") renderDisk();
+    return;
+  }
   $("#dplexList").innerHTML = Array.from({ length: 6 }, () => `<div class="skeleton" style="height:44px"></div>`).join("");
   try {
     const data = await api(`/api/sections/${S.dst}/items${force ? "?refresh=1" : ""}`);
@@ -453,6 +473,7 @@ async function loadDest(force = false) {
 
 function renderDestPlex() {
   if (!S.dst) return clearDest();
+  if (sec(S.dst)?.folder) return;
   const q = $("#dq").value.trim().toLowerCase();
   const selTitles = new Set([...S.sel.values()].map((x) => x.label.toLowerCase()));
   const selSeason = new Set([...S.sel.values()].filter((x) => x.kind === "season").map((x) => `${x.label.toLowerCase()}|${x.sub}`));
