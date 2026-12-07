@@ -74,4 +74,14 @@ app/
   planner.py   plan de movimiento y detección de conflictos
   worker.py    cola persistente y motor de copia/movimiento
   static/      web (HTML + CSS + JS, sin compilación)
+tests/         pruebas del planificador y del motor de movimiento
 ```
+
+## Tests
+
+```
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests
+```
+
+Los tests trabajan en carpetas temporales y no necesitan Plex.

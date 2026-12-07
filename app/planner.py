@@ -26,6 +26,14 @@ def existing_ancestor(path: str) -> str:
     return p
 
 
+def same_file(a: str, b: str) -> bool:
+    """True si las dos rutas apuntan al mismo fichero físico (aunque se vea por montajes o enlaces distintos)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def same_device(a: str, b: str) -> bool:
     try:
         return os.stat(a).st_dev == os.stat(existing_ancestor(b)).st_dev
@@ -179,8 +187,9 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
         for f in files:
             rel = os.path.relpath(f, root)
             target = os.path.join(dst_root, rel)
-            if os.path.abspath(target) == os.path.abspath(f):
-                errors.append(f"{label}: origen y destino son el mismo fichero")
+            if os.path.abspath(target) == os.path.abspath(f) or same_file(f, target):
+                errors.append(f"{label}: origen y destino son el mismo fichero físico ({target}); "
+                              "revisa que las bibliotecas no apunten a la misma carpeta por montajes distintos")
                 continue
             if target in seen_dst:
                 continue
