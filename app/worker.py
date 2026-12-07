@@ -373,7 +373,10 @@ class JobRunner:
                 p = os.path.dirname(p)
 
     def _refresh(self, section: str, dirs: set[str]) -> None:
-        # Reescaneo parcial: una llamada por carpeta de primer nivel (serie o película)
+        # Reescaneo parcial: una llamada por carpeta de primer nivel (serie o película).
+        # Una carpeta de DEST_FOLDERS no es de Plex: su Plex la verá en el próximo escaneo.
+        if plexmod.is_folder(section):
+            return
         try:
             sec = plexmod.section(section)
             srv, raw = plexmod.split(section)

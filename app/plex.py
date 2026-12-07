@@ -92,6 +92,7 @@ class Plex:
 
 servers: dict[str, Plex] = {c.id: Plex(c) for c in settings.servers}
 DEFAULT_SERVER = "1"
+FOLDER_PREFIX = "dir"
 
 
 # ---------------------------------------------------------------- bibliotecas de varios servidores
@@ -108,8 +109,10 @@ def split(section_id: str) -> tuple[Plex, str]:
     return srv, raw
 
 
-def server(section_id: str) -> Plex:
-    """Servidor al que pertenece una biblioteca (o el servidor con ese id)."""
+def server(section_id: str) -> "Plex | LocalFolder":
+    """Servidor al que pertenece una biblioteca. Para una carpeta de DEST_FOLDERS, traduce rutas sin cambios."""
+    if is_folder(section_id):
+        return LocalFolder()
     return split(section_id)[0]
 
 
@@ -123,7 +126,33 @@ def _decorate(srv: Plex, s: dict) -> dict:
             "server": srv.name, "label": f"{srv.name} · {s['title']}" if multi else s["title"]}
 
 
+class LocalFolder:
+    """Destino que no es una biblioteca de Plex: las rutas ya son las del contenedor."""
+    id = FOLDER_PREFIX
+
+    @staticmethod
+    def to_local(path: str) -> str:
+        return path
+
+    @staticmethod
+    def to_plex(path: str) -> str:
+        return path
+
+
+def is_folder(section_id_: str) -> bool:
+    return str(section_id_).startswith(FOLDER_PREFIX + ":")
+
+
+def folders() -> list[dict]:
+    """Carpetas de destino de DEST_FOLDERS, con la misma forma que una biblioteca."""
+    return [{"key": f"{FOLDER_PREFIX}:{i}", "raw_key": str(i), "title": name, "label": f"Carpeta · {name}",
+             "type": "folder", "locations": [path], "server_id": None, "server": None, "folder": True}
+            for i, (name, path) in enumerate(settings.dest_folders, 1)]
+
+
 def section(section_id_: str) -> dict | None:
+    if is_folder(section_id_):
+        return next((f for f in folders() if f["key"] == str(section_id_)), None)
     try:
         srv, raw = split(section_id_)
     except KeyError:

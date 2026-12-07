@@ -13,8 +13,15 @@ from conftest import write
 @pytest.fixture(autouse=True)
 def no_plex(monkeypatch, lib):
     src, _ = lib
-    monkeypatch.setattr(worker.plex, "section", lambda key: {"locations": [str(src)]})
-    monkeypatch.setattr(worker.plex, "refresh", lambda *a, **k: None)
+    class FakeServer:
+        id = "1"
+        to_local = staticmethod(lambda p: p)
+        to_plex = staticmethod(lambda p: p)
+        refresh = staticmethod(lambda *a, **k: None)
+
+    monkeypatch.setattr(worker.plexmod, "section", lambda key: {"locations": [str(src)]})
+    monkeypatch.setattr(worker.plexmod, "server", lambda key: FakeServer())
+    monkeypatch.setattr(worker.plexmod, "split", lambda key: (FakeServer(), key))
 
 
 def make_job(ops, conflicts=(), status="running"):

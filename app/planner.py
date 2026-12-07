@@ -132,7 +132,9 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
     dst = plexmod.section(dst_key)
     if not src or not dst:
         raise PlanError("Biblioteca de origen o destino no encontrada")
-    if src["type"] != dst["type"]:
+    if src.get("folder"):
+        raise PlanError("El origen tiene que ser una biblioteca de Plex")
+    if not dst.get("folder") and src["type"] != dst["type"]:
         raise PlanError("Origen y destino deben ser del mismo tipo (películas o series)")
     if not selection:
         raise PlanError("No hay nada seleccionado")
@@ -152,7 +154,8 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
         src_index[it["key"]] = it
         for s in it.get("seasons", []):
             src_index[s["key"]] = {**s, "show": it["title"]}
-    dest_idx = _dest_index(dst)
+    # En una carpeta sin Plex no se pueden detectar duplicados por contenido, solo ficheros con el mismo nombre
+    dest_idx = {"guid": {}, "season": {}} if dst.get("folder") else _dest_index(dst)
     errors: list[str] = []
     ops: list[dict] = []
     conflicts: list[dict] = []

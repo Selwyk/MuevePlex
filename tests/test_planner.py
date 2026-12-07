@@ -15,9 +15,17 @@ def fake_plex(lib, monkeypatch):
     sections = {"1": {"key": "1", "title": "A", "type": "movie", "locations": [str(src)]},
                 "2": {"key": "2", "title": "B", "type": "movie", "locations": [str(dst)]}}
     files: dict[str, list[str]] = {}
-    monkeypatch.setattr(planner.plex, "section", lambda k: sections.get(str(k)))
-    monkeypatch.setattr(planner.plex, "metadata", lambda k: {
-        "title": f"Peli {k}", "Media": [{"Part": [{"file": f} for f in files[str(k)]]}]})
+    class FakeServer:
+        to_local = staticmethod(lambda p: p)
+        metadata = staticmethod(lambda k: {
+            "title": f"Peli {k}", "Media": [{"Part": [{"file": f} for f in files[str(k)]]}]})
+
+    def section(k):
+        s = sections.get(str(k))
+        return {**s, "label": s["title"]} if s else None
+
+    monkeypatch.setattr(plexmod, "section", section)
+    monkeypatch.setattr(plexmod, "server", lambda k: FakeServer())
     monkeypatch.setattr(plexmod, "catalog", lambda k, force=False: {"items": []})
     return sections, files
 

@@ -59,9 +59,26 @@ def _parse_servers() -> list[Server]:
     return out
 
 
+def _parse_dest_folders(raw: str) -> list[tuple[str, str]]:
+    """DEST_FOLDERS="Pelis NAS=/data/nas/peliculas,Series NAS=/data/nas/series": destinos que no son
+    bibliotecas de Plex (el Plex que las tenga las verá en su próximo escaneo). Sin nombre, se usa la ruta."""
+    out = []
+    for chunk in (raw or "").replace(";", ",").split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        name, sep, path = chunk.rpartition("=")
+        path = path.strip().rstrip("/") or "/"
+        if not path.startswith("/"):
+            continue
+        out.append(((name.strip() if sep else "") or path, path))
+    return out
+
+
 class Settings:
     def __init__(self) -> None:
         self.servers = _parse_servers()
+        self.dest_folders = _parse_dest_folders(os.environ.get("DEST_FOLDERS", ""))
         self.tmdb_key = os.environ.get("TMDB_API_KEY", "").strip()
         self.omdb_key = os.environ.get("OMDB_API_KEY", "").strip()
         self.data_dir = os.environ.get("DATA_DIR", "/config")
