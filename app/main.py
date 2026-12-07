@@ -1,28 +1,57 @@
 """API web de Plex Mover."""
+import base64
+import binascii
 import logging
 import os
+import secrets
 import time
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Response
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db, ratings, worker
 from .config import settings
-from .planner import PlanError, build_plan
+from .planner import PlanError, build_plan, space_errors
 from .plex import catalog, find_item, plex
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 
-app = FastAPI(title="Plex Mover")
-
-
-@app.on_event("startup")
-def _startup() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     db.init()
+    db.purge()
     worker.start()
+    yield
+
+
+app = FastAPI(title="Plex Mover", lifespan=lifespan)
+
+
+# ---------------------------------------------------------------- contraseña opcional
+
+def _authorized(header: str | None) -> bool:
+    if not header or not header.lower().startswith("basic "):
+        return False
+    try:
+        user, _, pwd = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return (secrets.compare_digest(user.encode(), settings.auth_user.encode())
+            and secrets.compare_digest(pwd.encode(), settings.auth_password.encode()))
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if settings.auth_password and request.url.path != "/api/health" \
+            and not _authorized(request.headers.get("authorization")):
+        return Response("Hace falta usuario y contraseña", status_code=401,
+                        headers={"WWW-Authenticate": 'Basic realm="Plex Mover", charset="UTF-8"'})
+    return await call_next(request)
 
 
 def _plex_error(e: Exception) -> HTTPException:
@@ -30,6 +59,12 @@ def _plex_error(e: Exception) -> HTTPException:
 
 
 # ---------------------------------------------------------------- estado y bibliotecas
+
+@app.get("/api/health")
+def health():
+    """Para el healthcheck de Docker: no depende de que Plex responda."""
+    return {"ok": True}
+
 
 @app.get("/api/status")
 def status():
@@ -141,6 +176,10 @@ def plan(req: PlanReq):
         job_id = build_plan(req.src, req.dst, req.dst_location, req.selection)
     except PlanError as e:
         raise HTTPException(400, str(e))
+    except httpx.HTTPError as e:
+        raise _plex_error(e)
+    except OSError as e:
+        raise HTTPException(500, f"Error leyendo el disco al comprobar: {e}")
     return job_detail(job_id)
 
 
@@ -207,6 +246,9 @@ def start(job_id: str):
         raise HTTPException(404)
     if j["status"] != "ready":
         raise HTTPException(409, "Hay conflictos sin decidir o errores que impiden empezar")
+    problems = space_errors(job_id)
+    if problems:
+        raise HTTPException(409, " ".join(problems))
     c.execute("UPDATE jobs SET status='queued', queued_at=? WHERE id=?", (time.time(), job_id))
     c.commit()
     worker.wake()

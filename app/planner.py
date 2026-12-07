@@ -9,6 +9,11 @@ from . import db
 from .config import settings
 from .plex import plex, _parts
 
+# Ficheros y carpetas que nunca se mueven: miniaturas de Synology, basura de macOS/Windows y copias a medias
+JUNK_DIRS = {"@eaDir", "#recycle", "#snapshot", ".AppleDouble"}
+JUNK_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+PART_SUFFIX = ".plexmover-part"
+
 VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".webm", ".flv", ".iso", ".vob"}
 
 
@@ -24,6 +29,14 @@ def existing_ancestor(path: str) -> str:
             break
         p = parent
     return p
+
+
+def same_file(a: str, b: str) -> bool:
+    """True si las dos rutas apuntan al mismo fichero físico (aunque se vea por montajes o enlaces distintos)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def same_device(a: str, b: str) -> bool:
@@ -42,6 +55,10 @@ def _root_for(path: str, roots: list[str]) -> str | None:
     return best
 
 
+def is_junk(name: str) -> bool:
+    return name in JUNK_FILES or name.startswith("._") or name.endswith(PART_SUFFIX)
+
+
 def _is_video(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in VIDEO_EXT
 
@@ -55,8 +72,11 @@ def _files_for_unit(media_files: list[str], src_root: str) -> list[str]:
         d = dirs.pop()
         if d.rstrip("/") != src_root.rstrip("/"):
             all_files, videos = [], set()
-            for base, _, names in os.walk(d):
+            for base, subdirs, names in os.walk(d):
+                subdirs[:] = [x for x in subdirs if x not in JUNK_DIRS]
                 for n in names:
+                    if is_junk(n):
+                        continue
                     full = os.path.join(base, n)
                     all_files.append(full)
                     if _is_video(n):
@@ -70,7 +90,7 @@ def _files_for_unit(media_files: list[str], src_root: str) -> list[str]:
         stem = os.path.splitext(name)[0]
         try:
             for n in os.listdir(d):
-                if n != name and n.startswith(stem + ".") and not _is_video(n):
+                if n != name and n.startswith(stem + ".") and not _is_video(n) and not is_junk(n):
                     out.add(os.path.join(d, n))
         except OSError:
             pass
@@ -134,7 +154,7 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
     errors: list[str] = []
     ops: list[dict] = []
     conflicts: list[dict] = []
-    seen_dst: set[str] = set()
+    seen_dst: dict[str, str] = {}  # destino -> origen
     items_summary = []
 
     for sel in selection:
@@ -179,20 +199,34 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
         for f in files:
             rel = os.path.relpath(f, root)
             target = os.path.join(dst_root, rel)
-            if os.path.abspath(target) == os.path.abspath(f):
-                errors.append(f"{label}: origen y destino son el mismo fichero")
+            if os.path.abspath(target) == os.path.abspath(f) or same_file(f, target):
+                errors.append(f"{label}: origen y destino son el mismo fichero físico ({target}); "
+                              "revisa que las bibliotecas no apunten a la misma carpeta por montajes distintos")
                 continue
-            if target in seen_dst:
+            prev = seen_dst.get(target)
+            if prev is not None:
+                if prev != f:
+                    errors.append(f"{label}: {f} y {prev} irían al mismo destino {target}")
                 continue
-            seen_dst.add(target)
-            st = os.stat(f)
+            seen_dst[target] = f
+            try:
+                st = os.stat(f)
+            except OSError as e:
+                errors.append(f"{label}: no se puede leer {f} ({e.strerror or e})")
+                continue
             op = {"item_key": key, "item_label": label, "src": f, "dst": target, "size": st.st_size,
                   "same_device": same_device(f, target), "conflict": None, "dup": dup_id}
             item_bytes += st.st_size
             if os.path.isdir(target):
                 errors.append(f"{label}: en destino existe una carpeta con el nombre del fichero {target}")
+            elif os.path.islink(target) and not os.path.exists(target):
+                errors.append(f"{label}: en destino hay un enlace simbólico roto con el mismo nombre: {target}")
             elif os.path.lexists(target):
-                dst_st = os.stat(target)
+                try:
+                    dst_st = os.stat(target)
+                except OSError as e:
+                    errors.append(f"{label}: no se puede leer el fichero de destino {target} ({e.strerror or e})")
+                    continue
                 op["conflict"] = len(conflicts)
                 conflicts.append({"kind": "exists", "item_key": key, "item_label": label, "detail": {
                     "src": f, "dst": target, "src_size": st.st_size, "dst_size": dst_st.st_size,
@@ -255,3 +289,35 @@ def build_plan(src_key: str, dst_key: str, dst_location: int, selection: list[di
              conflict_ids[op["dup"]] if op["dup"] is not None else None))
     c.commit()
     return job_id
+
+
+def space_errors(job_id: str) -> list[str]:
+    """Antes de poner un trabajo en cola: ¿cabe lo que queda por copiar, sumando lo que ya hay en cola?
+    El espacio se comprobó al planificar, pero puede haber pasado tiempo o haber otros trabajos esperando."""
+    c = db.conn()
+    rows = c.execute(
+        "SELECT o.job_id, o.dst, o.size FROM ops o JOIN jobs j ON j.id = o.job_id "
+        "LEFT JOIN conflicts cf ON cf.id = o.conflict_id LEFT JOIN conflicts dp ON dp.id = o.dup_conflict_id "
+        "WHERE o.same_device = 0 AND o.status IN ('pending', 'running') "
+        "AND (o.job_id = ? OR j.status IN ('queued', 'running')) "
+        "AND COALESCE(cf.decision, '') != 'skip' AND COALESCE(dp.decision, '') != 'skip'",
+        (job_id,)).fetchall()
+    need: dict[int, int] = {}
+    where: dict[int, str] = {}
+    for r in rows:
+        try:
+            anc = existing_ancestor(r["dst"])
+            dev = os.stat(anc).st_dev
+        except OSError:
+            continue
+        need[dev] = need.get(dev, 0) + (r["size"] or 0)
+        where.setdefault(dev, anc)
+    errors = []
+    margin = settings.free_space_margin_gb * 1024**3
+    for dev, bytes_needed in need.items():
+        free = shutil.disk_usage(where[dev]).free
+        if bytes_needed + margin > free:
+            errors.append(f"No hay espacio suficiente en {where[dev]}: entre este trabajo y los que ya están en cola "
+                          f"hacen falta {bytes_needed/1024**3:.1f} GB y hay {free/1024**3:.1f} GB libres "
+                          f"(margen {settings.free_space_margin_gb:g} GB)")
+    return errors
