@@ -82,6 +82,22 @@ def init() -> None:
     c.commit()
 
 
+def purge() -> None:
+    """Borra trabajos terminados hace más de JOBS_KEEP_DAYS días y planes que nunca se llegaron a empezar (7 días)."""
+    import time
+    now = time.time()
+    c = conn()
+    old = [r[0] for r in c.execute(
+        "SELECT id FROM jobs WHERE (status IN ('done','done_with_errors','cancelled','failed') AND finished_at < ?) "
+        "OR (status IN ('blocked','needs_decision','ready') AND created_at < ?)",
+        (now - settings.jobs_keep_days * 86400, now - 7 * 86400))]
+    for jid in old:
+        c.execute("DELETE FROM ops WHERE job_id=?", (jid,))
+        c.execute("DELETE FROM conflicts WHERE job_id=?", (jid,))
+        c.execute("DELETE FROM jobs WHERE id=?", (jid,))
+    c.commit()
+
+
 def row(r: sqlite3.Row | None) -> dict | None:
     if r is None:
         return None

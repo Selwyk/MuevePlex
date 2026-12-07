@@ -31,6 +31,10 @@ class Settings:
         self.chunk_mb = int(os.environ.get("COPY_CHUNK_MB", "8"))
         self.free_space_margin_gb = float(os.environ.get("FREE_SPACE_MARGIN_GB", "5"))
         self.ratings_ttl_days = int(os.environ.get("RATINGS_TTL_DAYS", "7"))
+        # Contraseña opcional para la web (autenticación básica del navegador)
+        self.auth_user = os.environ.get("AUTH_USER", "admin")
+        self.auth_password = os.environ.get("AUTH_PASSWORD", "")
+        self.jobs_keep_days = int(os.environ.get("JOBS_KEEP_DAYS", "90"))
         self.plex_verify_tls = os.environ.get("PLEX_VERIFY_TLS", "false").lower() == "true"
 
     def to_local(self, plex_path: str) -> str:

@@ -197,3 +197,33 @@ def test_free_name_skips_stems_used_by_companions(tmp_path):
     write(tmp_path / "Peli.mkv")
     write(tmp_path / "Peli (1).es.srt")
     assert worker._free_name(str(tmp_path / "Peli.mkv")).endswith("Peli (2).mkv")
+
+
+# ------------------------------------------------------------------ progreso
+
+def test_progress_reaches_total_with_failed_files(lib, monkeypatch):
+    src, dst = lib
+    ok = write(src / "A" / "A.mkv")
+    bad = write(src / "B" / "B.mkv")
+    write(dst / "B" / "B.mkv")           # aparece después de la comprobación -> fallo
+    jid = make_job([(ok, dst / "A" / "A.mkv", 0, None, "pending"), (bad, dst / "B" / "B.mkv", 0, None, "pending")])
+    run(jid)
+    done = db.conn().execute("SELECT done_bytes FROM jobs WHERE id=?", (jid,)).fetchone()[0]
+    assert done == 2000
+
+
+def test_cleanup_removes_synology_leftovers(lib):
+    src, dst = lib
+    v = write(src / "Peli" / "Peli.mkv")
+    write(src / "Peli" / "@eaDir" / "x.jpg")
+    write(src / "Peli" / ".DS_Store")
+    run(make_job([(v, dst / "Peli" / "Peli.mkv", 1, None, "pending")]))
+    assert not (src / "Peli").exists()
+
+
+def test_cleanup_keeps_folder_with_recycle_bin(lib):
+    src, dst = lib
+    v = write(src / "Peli" / "Peli.mkv")
+    write(src / "Peli" / "#recycle" / "algo.mkv")
+    run(make_job([(v, dst / "Peli" / "Peli.mkv", 1, None, "pending")]))
+    assert (src / "Peli" / "#recycle" / "algo.mkv").exists()

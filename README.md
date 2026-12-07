@@ -9,7 +9,7 @@ Web para mover **películas y temporadas de series** de una biblioteca de Plex a
 - Cada título muestra sus notas de **IMDb**, **Rotten Tomatoes** y **TMDb**.
 - Seleccionas películas o temporadas sueltas (o una serie entera).
 - Al pulsar **Comprobar y mover**, se revisan **todos** los ficheros contra el destino antes de mover nada:
-  - **El fichero ya existe** → decides en cada caso: *Saltar*, *Mantener ambos* (se renombra como `nombre (1).mkv`) o *Sobrescribir*.
+  - **El fichero ya existe** → decides en cada caso: *Saltar*, *Mantener ambos* (se renombra como `nombre (1).mkv`, y sus subtítulos como `nombre (1).es.srt`) o *Sobrescribir*.
   - **Ya está en la biblioteca de destino** (misma película o temporada según Plex, aunque los ficheros se llamen distinto) → *No mover* o *Mover igualmente*.
   - **Errores bloqueantes**, como falta de espacio, rutas que el contenedor no ve o ficheros que han desaparecido → no deja empezar.
   - No se mueve nada hasta que todo está decidido.
@@ -26,7 +26,7 @@ Web para mover **películas y temporadas de series** de una biblioteca de Plex a
 | Se reinicia el contenedor a mitad | Al arrancar borra la copia a medias y retoma el trabajo donde se quedó. |
 | Detienes el trabajo | Lo ya movido se queda en destino y el fichero a medias se descarta. |
 
-Si una temporada o película está sola en su carpeta (`Season 02/`, `Película (2020)/`), se mueve la carpeta entera, con subtítulos, nfo y carátulas. Si comparte carpeta con otros vídeos, solo se mueven sus vídeos y los ficheros con el mismo nombre base (`S01E01.es.srt`…). Las carpetas de origen que quedan vacías se borran.
+Si una temporada o película está sola en su carpeta (`Season 02/`, `Película (2020)/`), se mueve la carpeta entera, con subtítulos, nfo y carátulas (sin `@eaDir`, `.DS_Store` ni `Thumbs.db`). Si comparte carpeta con otros vídeos, solo se mueven sus vídeos y los ficheros con el mismo nombre base (`S01E01.es.srt`…). Las carpetas de origen que quedan vacías se borran.
 
 Al terminar, pide a Plex un **reescaneo parcial** solo de las carpetas afectadas, en las dos bibliotecas.
 
@@ -43,7 +43,7 @@ Al terminar, pide a Plex un **reescaneo parcial** solo de las carpetas afectadas
    - `OMDB_API_KEY`: gratis en omdbapi.com. Es la que da IMDb y Rotten Tomatoes. El plan gratuito permite 1.000 consultas al día; las notas se guardan en caché 7 días y solo se piden las de los títulos que ves en pantalla.
 5. Arranca con `docker compose up -d --build` y abre `http://IP-DE-LA-VM:8585`.
 
-> **Sin contraseña.** La web puede mover y sobrescribir ficheros. Úsala solo en tu red local o ponla detrás de tu proxy inverso con autenticación.
+> **Contraseña.** La web puede mover y sobrescribir ficheros. Pon `AUTH_PASSWORD` en `.env` para que el navegador pida usuario y contraseña, o ponla detrás de tu proxy inverso con autenticación. Sin contraseña, úsala solo en tu red local.
 
 ## Variables
 
@@ -56,7 +56,9 @@ Al terminar, pide a Plex un **reescaneo parcial** solo de las carpetas afectadas
 | `FREE_SPACE_MARGIN_GB` | `5` | Espacio que siempre debe quedar libre en destino |
 | `COPY_CHUNK_MB` | `8` | Tamaño de bloque al copiar entre discos |
 | `PUID` / `PGID` | — | Solo si el contenedor corre como root: dueño de lo que se crea |
-| `RATINGS_TTL_DAYS` | `7` | Días que se guardan en caché las notas externas |
+| `RATINGS_TTL_DAYS` | `7` | Días que se guardan en caché las notas externas (si una consulta falla, se reintenta en 1 h) |
+| `AUTH_USER` / `AUTH_PASSWORD` | `admin` / — | Si pones contraseña, la web la pide (autenticación básica) |
+| `JOBS_KEEP_DAYS` | `90` | Días que se guarda el historial de movimientos terminados |
 
 ## Cosas a saber de Plex
 

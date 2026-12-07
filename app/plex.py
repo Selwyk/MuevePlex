@@ -1,4 +1,5 @@
 """Cliente mínimo de la API de Plex Media Server."""
+import threading
 import time
 
 import httpx
@@ -122,7 +123,14 @@ def _parts(item: dict) -> list[dict]:
 
 
 _cache: dict[str, tuple[float, dict]] = {}
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
 CACHE_TTL = 180
+
+
+def _lock_for(section_key: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(section_key, threading.Lock())
 
 
 def invalidate(section: str | None = None) -> None:
@@ -133,10 +141,18 @@ def invalidate(section: str | None = None) -> None:
 
 
 def catalog(section_key: str, force: bool = False) -> dict:
+    """Catálogo de una biblioteca con caché. Si varias peticiones lo piden a la vez, solo una lo construye."""
     section_key = str(section_key)
-    hit = _cache.get(section_key)
-    if hit and not force and time.time() - hit[0] < CACHE_TTL:
-        return hit[1]
+    started = time.time()
+    with _lock_for(section_key):
+        hit = _cache.get(section_key)
+        # Con force, vale un catálogo construido por otra petición mientras esta esperaba
+        if hit and ((not force and started - hit[0] < CACHE_TTL) or (force and hit[0] >= started)):
+            return hit[1]
+        return _build_catalog(section_key)
+
+
+def _build_catalog(section_key: str) -> dict:
     sec = plex.section(section_key)
     if not sec:
         raise KeyError(section_key)

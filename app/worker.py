@@ -9,11 +9,12 @@ import time
 
 from . import db
 from .config import settings
-from .planner import VIDEO_EXT, same_file
+from .planner import PART_SUFFIX, VIDEO_EXT, is_junk, same_file
 from .plex import plex, invalidate
 
 log = logging.getLogger("plexmover.worker")
-PART_SUFFIX = ".plexmover-part"
+# Subcarpetas que se pueden borrar al limpiar una carpeta de origen vacía (nunca #recycle u otras con datos)
+CLEANUP_DIRS = {"@eaDir", ".AppleDouble"}
 _wake = threading.Event()
 
 
@@ -72,6 +73,20 @@ def _free_name(path: str) -> str:
         if not os.path.lexists(cand) and not any(e.startswith(cand_stem + ".") for e in existing):
             return cand
         n += 1
+
+
+def _fsync_dir(path: str) -> None:
+    """Asegura en disco el renombrado antes de borrar el original (si el sistema de ficheros lo permite)."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _is_video(path: str) -> bool:
@@ -182,6 +197,7 @@ class JobRunner:
                 if os.path.lexists(dst):
                     raise Collision()
                 os.rename(tmp, dst)
+            _fsync_dir(os.path.dirname(dst))
         except BaseException:
             self.done_bytes -= copied
             try:
@@ -192,12 +208,12 @@ class JobRunner:
         try:
             os.remove(src)
         except OSError as e:
+            self.done_bytes -= copied
             if overwrite:
                 # La versión antigua del destino ya se ha sustituido: no se puede deshacer
                 raise OSError(f"Copiado, pero no se pudo borrar el original ({e.strerror or e}): "
                               "el fichero está ahora en origen y en destino") from e
             # Deshacemos la copia: el original sigue intacto en origen
-            self.done_bytes -= copied
             try:
                 os.remove(dst)
             except OSError:
@@ -276,6 +292,7 @@ class JobRunner:
                     outcome = "done_with_errors"
                     c.execute("UPDATE ops SET status='failed', error=? WHERE id=?",
                               ("Apareció un fichero en destino después de la comprobación: no se ha sobrescrito", op["id"]))
+                    self.progress(op["size"], force=True)  # cuenta como procesado para que la barra llegue al 100 %
                 except Cancelled:
                     c.execute("UPDATE ops SET status='pending' WHERE id=?", (op["id"],))
                     raise
@@ -285,6 +302,7 @@ class JobRunner:
                         failed_dirs.add(src_dir)
                     outcome = "done_with_errors"
                     c.execute("UPDATE ops SET status='failed', error=? WHERE id=?", (str(e), op["id"]))
+                    self.progress(op["size"], force=True)
                 c.commit()
         except Cancelled:
             outcome = "cancelled"
@@ -338,13 +356,13 @@ class JobRunner:
             p = d.rstrip("/")
             while p and p not in roots and any(p.startswith(r + "/") for r in roots):
                 try:
-                    leftovers = [n for n in os.listdir(p) if n not in (".DS_Store", "@eaDir", "Thumbs.db")]
+                    leftovers = [n for n in os.listdir(p) if n not in CLEANUP_DIRS and not is_junk(n)]
                     if leftovers:
                         break
                     for n in os.listdir(p):
                         full = os.path.join(p, n)
                         if os.path.isdir(full):
-                            shutil.rmtree(full)  # @eaDir de Synology
+                            shutil.rmtree(full)  # @eaDir de Synology y similares
                         else:
                             os.remove(full)
                     os.rmdir(p)
@@ -398,7 +416,7 @@ def recover() -> None:
         c.execute("UPDATE ops SET status=? WHERE id=?", (status, r["id"]))
     # done_bytes se recalcula con lo ya terminado
     for j in c.execute("SELECT id FROM jobs WHERE status='running'").fetchall():
-        done = c.execute("SELECT COALESCE(SUM(size),0) FROM ops WHERE job_id=? AND status IN ('done','skipped')",
+        done = c.execute("SELECT COALESCE(SUM(size),0) FROM ops WHERE job_id=? AND status IN ('done','skipped','failed')",
                          (j["id"],)).fetchone()[0]
         c.execute("UPDATE jobs SET status='queued', done_bytes=?, current_file=NULL, speed=0 WHERE id=?", (done, j["id"]))
     c.commit()
