@@ -45,6 +45,23 @@ Al terminar, pide a Plex un **reescaneo parcial** solo de las carpetas afectadas
 
 > **Contraseña.** La web puede mover y sobrescribir ficheros. Pon `AUTH_PASSWORD` en `.env` para que el navegador pida usuario y contraseña, o ponla detrás de tu proxy inverso con autenticación. Sin contraseña, úsala solo en tu red local.
 
+## Instalación con Dockge (imagen publicada)
+
+Cada push a `main` publica la imagen en GitHub Container Registry, así que no hace falta copiar el código ni compilar en la VM:
+
+```
+docker pull ghcr.io/selwyk/mueveplex:latest
+```
+
+Etiquetas: `latest` (último `main`), `sha-xxxxxxx` (cada commit) y `1.2.3` / `1.2` si creas un tag `v1.2.3`.
+
+1. En Dockge, pulsa **+ Compose**, llámalo `plex-mover` y pega [`deploy/dockge/compose.yaml`](deploy/dockge/compose.yaml).
+2. Ajusta los `volumes:` de medios igual que en tu Plex (ver paso 2 de arriba).
+3. En el editor de `.env` de Dockge pega [`deploy/dockge/.env.example`](deploy/dockge/.env.example) y rellénalo (`PLEX_TOKEN`, `AUTH_PASSWORD`, `PUID_GID`…).
+4. **Deploy**. Para actualizar, pulsa **Update** en Dockge (hace `pull` de la imagen nueva y recrea el contenedor).
+
+La base de datos se guarda en el volumen `plexmover-config` (se usa un volumen y no una carpeta para evitar problemas de permisos con `user:`).
+
 ## Variables
 
 | Variable | Por defecto | Para qué |
