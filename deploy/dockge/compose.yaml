@@ -1,0 +1,19 @@
+# Stack para Dockge: usa la imagen publicada en GitHub, no hace falta copiar el código.
+# En Dockge: "+ Compose", nombre "plex-mover", pega este fichero y rellena el .env de abajo.
+services:
+  plex-mover:
+    image: ghcr.io/selwyk/mueveplex:${PLEXMOVER_TAG:-latest}
+    container_name: plex-mover
+    restart: unless-stopped
+    # UID:GID con el que Plex lee/escribe los ficheros (Synology suele ser 1026:100; mira `ls -ln`)
+    user: "${PUID_GID:-1000:1000}"
+    ports:
+      - "${PLEXMOVER_PORT:-8585}:8080"
+    env_file: .env
+    volumes:
+      - ./config:/config   # cola de trabajos y caché de notas (persistente)
+      # Monta las carpetas de medios en las MISMAS rutas que tu contenedor de Plex:
+      - /mnt/nas/series:/data/nas/series
+      - /mnt/nas/peliculas:/data/nas/peliculas
+      - /mnt/disco/series:/data/disco/series
+      - /mnt/disco/peliculas:/data/disco/peliculas
